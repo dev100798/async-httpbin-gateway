@@ -37,10 +37,18 @@ class ControlledStream(httpx.AsyncByteStream):
 
 
 @asynccontextmanager
-async def stream_exchange(stream: ControlledStream, *, block_headers: bool = False):
-    def handler(request: httpx.Request) -> httpx.Response:
+async def stream_exchange(
+    stream: ControlledStream,
+    *,
+    block_headers: bool = False,
+    pending_headers: asyncio.Event | None = None,
+):
+    async def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/prefix/stream-bytes/13"
         assert request.headers["accept-encoding"] == "identity"
+        if pending_headers is not None:
+            pending_headers.set()
+            await asyncio.Future()
         return httpx.Response(
             200,
             stream=stream,
@@ -108,6 +116,22 @@ async def test_stream_delivers_first_chunk_before_upstream_finishes() -> None:
 
     assert stream.exhausted.is_set()
     assert stream.close_count == 1
+
+
+async def test_disconnect_cancels_request_while_upstream_headers_are_pending() -> None:
+    stream = ControlledStream()
+    pending_headers = asyncio.Event()
+    async with stream_exchange(stream, pending_headers=pending_headers) as (
+        incoming,
+        outgoing,
+        task,
+    ):
+        await pending_headers.wait()
+        incoming.put_nowait({"type": "http.disconnect"})
+        await task
+
+    assert outgoing.empty()
+    assert not stream.started.is_set()
 
 
 @pytest.mark.parametrize("before_iteration", [True, False])

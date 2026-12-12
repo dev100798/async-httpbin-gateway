@@ -4,11 +4,12 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import ValidationError
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from pydantic import BaseModel, ValidationError
+from pydantic_core import PydanticSerializationError
 
 from app.schemas import GetResponse, PostResponse
-from app.streaming import UpstreamStream, close_upstream
+from app.streaming import UpstreamStream
 from app.upstream import json_object, reject_json_constant, require_success, upstream_errors
 
 router = APIRouter()
@@ -21,8 +22,16 @@ async def upstream_client(request: Request) -> httpx.AsyncClient:
 Upstream = Annotated[httpx.AsyncClient, Depends(upstream_client)]
 
 
-@router.get("/get")
-async def get_json(request: Request, client: Upstream) -> GetResponse:
+def validated_json(data: dict[str, object], model: type[BaseModel]) -> Response:
+    try:
+        content = model.model_validate(data).model_dump_json()
+    except (ValidationError, PydanticSerializationError) as exc:
+        raise HTTPException(502, "Upstream JSON has an unexpected structure") from exc
+    return Response(content, media_type="application/json")
+
+
+@router.get("/get", response_model=GetResponse)
+async def get_json(request: Request, client: Upstream) -> Response:
     # Preserve duplicate keys, their order, and percent-encoded values as received.
     url = client.base_url.join("get").copy_with(query=request.scope["query_string"])
     with upstream_errors():
@@ -30,19 +39,17 @@ async def get_json(request: Request, client: Upstream) -> GetResponse:
     require_success(response)
     data = json_object(response)
     data["patched"] = True
-    try:
-        return GetResponse.model_validate(data)
-    except ValidationError as exc:
-        raise HTTPException(502, "Upstream JSON has an unexpected structure") from exc
+    return validated_json(data, GetResponse)
 
 
 @router.post(
     "/post",
+    response_model=PostResponse,
     openapi_extra={
         "requestBody": {"required": True, "content": {"application/json": {"schema": {}}}}
     },
 )
-async def post_json(request: Request, client: Upstream) -> PostResponse:
+async def post_json(request: Request, client: Upstream) -> Response:
     body = await request.body()
     try:
         json.loads(body, parse_constant=reject_json_constant)
@@ -54,10 +61,7 @@ async def post_json(request: Request, client: Upstream) -> PostResponse:
             "post", content=body, headers={"Content-Type": "application/json"}
         )
     require_success(response)
-    try:
-        return PostResponse.model_validate(json_object(response))
-    except ValidationError as exc:
-        raise HTTPException(502, "Upstream JSON has an unexpected structure") from exc
+    return validated_json(json_object(response), PostResponse)
 
 
 @router.get("/html", response_class=HTMLResponse)
@@ -73,15 +77,8 @@ async def get_html(client: Upstream) -> HTMLResponse:
     response_class=StreamingResponse,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
-async def stream_bytes(n: Annotated[int, Path(ge=0)], client: Upstream) -> StreamingResponse:
+async def stream_bytes(n: Annotated[int, Path(ge=0)], client: Upstream) -> UpstreamStream:
     request = client.build_request(
         "GET", f"stream-bytes/{n}", headers={"Accept-Encoding": "identity"}
     )
-    with upstream_errors():
-        response = await client.send(request, stream=True)
-    try:
-        require_success(response)
-        return UpstreamStream(response)
-    except BaseException:
-        await close_upstream(response)
-        raise
+    return UpstreamStream(client, request)

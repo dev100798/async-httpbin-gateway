@@ -45,13 +45,34 @@ async def test_non_success_upstream_status(gateway: Gateway, status: int) -> Non
     assert response.json() == {"detail": "Upstream returned a non-success status"}
 
 
-@pytest.mark.parametrize("body", [b"{broken}", b"[]", b"null", b'{"number": NaN}'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"{broken}",
+        b"[]",
+        b"null",
+        b'{"number": NaN}',
+        b'{"number": 1e400}',
+        b'{"nested": [{"value": "\\ud800"}]}',
+        b'{"nested": {"\\ud800": "value"}}',
+    ],
+)
 async def test_get_invalid_upstream_json(gateway: Gateway, body: bytes) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=body)
 
     async with gateway(httpx.MockTransport(handler)) as client:
         response = await client.get("/get")
+
+    assert response.status_code == 502
+
+
+async def test_post_upstream_json_with_unpaired_surrogate(gateway: Gateway) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"form":{"key":"\\ud800"},"origin":"upstream"}')
+
+    async with gateway(httpx.MockTransport(handler)) as client:
+        response = await client.post("/post", content=b"null")
 
     assert response.status_code == 502
 

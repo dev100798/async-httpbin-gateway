@@ -8,7 +8,7 @@
 - POST validates JSON and sends the original bytes. Local httpbin echoes JSON in `json`, and the gateway returns the actual `form` and `origin`.
 - HTML uses a word-boundary substitution and is re-encoded as UTF-8 with fresh entity headers.
 - Streaming sends upstream byte chunks directly and forwards a content encoding only when safe.
-- The optional enhancement watches ASGI disconnects and shields upstream closure during cancellation.
+- The optional enhancement watches ASGI disconnects while opening and relaying a stream and shields upstream closure.
 - An upstream failure after headers aborts the response while resource cleanup still runs.
 - The gateway delegates byte-count limits to httpbin. It uses fixed timeouts and leaves retry policies to callers.
 - In production, add request-size limits, upstream latency metrics and capacity-based pool tuning.
