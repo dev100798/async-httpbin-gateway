@@ -52,7 +52,6 @@ async def test_non_success_upstream_status(gateway: Gateway, status: int) -> Non
         b"[]",
         b"null",
         b'{"number": NaN}',
-        b'{"number": 1e400}',
         b'{"nested": [{"value": "\\ud800"}]}',
         b'{"nested": {"\\ud800": "value"}}',
     ],
@@ -79,7 +78,13 @@ async def test_post_upstream_json_with_unpaired_surrogate(gateway: Gateway) -> N
 
 @pytest.mark.parametrize(
     "payload",
-    [{}, {"form": {}, "origin": 42}, {"form": [], "origin": "upstream"}, []],
+    [
+        {},
+        {"json": {"sent": True}, "origin": "upstream"},
+        {"form": {}, "origin": 42},
+        {"form": [], "origin": "upstream"},
+        [],
+    ],
 )
 async def test_post_unexpected_upstream_response(gateway: Gateway, payload: object) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -90,6 +95,21 @@ async def test_post_unexpected_upstream_response(gateway: Gateway, payload: obje
 
     assert response.status_code == 502
     assert response.json()["detail"].startswith("Upstream")
+
+
+@pytest.mark.parametrize("media_type", [None, "text/plain", "application/json"])
+async def test_html_rejects_missing_or_incompatible_media_type(
+    gateway: Gateway, media_type: str | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"Content-Type": media_type} if media_type else {}
+        return httpx.Response(200, content=b"<p>so</p>", headers=headers)
+
+    async with gateway(httpx.MockTransport(handler)) as client:
+        response = await client.get("/html")
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Upstream response must be text/html"}
 
 
 @pytest.mark.parametrize("count", ["-1", "abc", "1.5"])

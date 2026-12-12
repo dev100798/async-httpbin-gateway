@@ -11,12 +11,13 @@ from app.upstream import require_success, upstream_errors
 
 def stream_response(upstream: httpx.Response) -> StreamingResponse:
     headers = {}
-    if encoding := upstream.headers.get("content-encoding"):
+    if "content-encoding" in upstream.headers:
         connection_tokens = {
             token.strip().lower() for token in upstream.headers.get("connection", "").split(",")
         }
-        if "content-encoding" not in connection_tokens:
-            headers["Content-Encoding"] = encoding
+        if "content-encoding" in connection_tokens:
+            raise HTTPException(502, "Upstream Connection header nominates Content-Encoding")
+        headers["Content-Encoding"] = upstream.headers["content-encoding"]
 
     # Own closure outside iteration so cancellation cannot interrupt HTTPX's automatic close.
     return StreamingResponse(
@@ -48,11 +49,12 @@ class UpstreamStream(Response):
                     with upstream_errors():
                         upstream = await self.client.send(self.request, stream=True)
                     require_success(upstream)
+                    response = stream_response(upstream)
                 except HTTPException as exc:
                     # Raise outside the task group so FastAPI receives a plain HTTPException.
                     upstream_failure = exc
                 else:
-                    await stream_response(upstream).stream_response(send)
+                    await response.stream_response(send)
                 finally:
                     group.cancel_scope.cancel()
         finally:

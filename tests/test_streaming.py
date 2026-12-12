@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -191,3 +192,46 @@ async def test_stream_failure_before_headers_returns_502_and_closes(gateway: Gat
     assert response.json() == {"detail": "Upstream returned a non-success status"}
     assert not stream.started.is_set()
     assert stream.close_count == 1
+
+
+async def test_stream_rejects_connection_nominated_encoding_and_closes(gateway: Gateway) -> None:
+    stream = ControlledStream()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            stream=stream,
+            headers=[
+                ("Connection", "keep-alive"),
+                ("Connection", "X-Hop, CoNtEnT-EnCoDiNg"),
+                ("Content-Encoding", "gzip"),
+            ],
+        )
+
+    async with gateway(httpx.MockTransport(handler)) as client:
+        response = await client.get("/stream/13")
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Upstream Connection header nominates Content-Encoding"}
+    assert "content-encoding" not in response.headers
+    assert not stream.started.is_set()
+    assert stream.close_count == 1
+
+
+async def test_stream_preserves_valid_content_encoding(gateway: Gateway) -> None:
+    payload = b"\x00\xfffirstsecond\x80"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(gzip.compress(payload)),
+            headers={"Content-Encoding": "gzip", "Connection": "X-Hop", "X-Hop": "discard"},
+        )
+
+    async with gateway(httpx.MockTransport(handler)) as client:
+        response = await client.get("/stream/14")
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    assert "x-hop" not in response.headers
+    assert response.content == payload

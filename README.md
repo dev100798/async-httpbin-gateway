@@ -64,20 +64,23 @@ curl.exe --fail --no-buffer --output .tmp/stream.bin 'http://127.0.0.1:8000/stre
 
 | Route | Response |
 | --- | --- |
-| `GET /get` | The upstream JSON object with `patched` set to `true`. The query string is forwarded as received. |
+| `GET /get` | The upstream JSON object with `patched` set to `true`. The query string and upstream JSON number literals are preserved. |
 | `POST /post` | The upstream `form` and `origin` fields. The complete JSON value is forwarded to httpbin, including scalar values and `null`. |
-| `GET /html` | UTF-8 HTML with each standalone lowercase `so` replaced by `#so#`. |
+| `GET /html` | UTF-8 HTML with each standalone lowercase `so` replaced by `#so#`. Upstream must declare `text/html`. |
 | `GET /stream/{n}` | Binary chunks from httpbin. The example requests 32,768 bytes and `--no-buffer` disables curl output buffering. |
 
-The local httpbin echoes JSON input in its `json` field and returns an empty
-`form` object for these requests. The gateway returns the actual `form` and
-`origin` values specified by the assessment.
+The assessment asks for arbitrary JSON input and identifies `form` as the
+submitted data. The bundled httpbin echoes JSON under `json` and leaves `form`
+empty for JSON requests. The gateway sends the original JSON bytes and returns
+the two named upstream fields, `form` and `origin`. The upstream still applies
+its own limits to the JSON numbers it accepts.
 
 The bundled httpbin caps stream responses at 102,400 bytes. The gateway
 forwards the requested count and streams whatever the upstream returns.
 
 Invalid JSON input returns `400`. Invalid byte counts return `422`. Upstream
-timeouts return `504`. Connection or protocol errors, non-success statuses and
-invalid JSON responses from upstream return `502`. If an upstream stream fails
-after headers have been sent, the gateway aborts the stream and releases the
-connection.
+timeouts return `504`. Connection or protocol errors, non-success statuses,
+invalid upstream JSON and incompatible upstream HTML media types return `502`.
+A streaming response with `Content-Encoding` nominated by `Connection` also
+returns `502` before streaming starts. If an upstream stream fails after headers
+have been sent, the gateway aborts the stream and releases the connection.

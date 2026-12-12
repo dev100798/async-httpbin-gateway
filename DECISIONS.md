@@ -4,10 +4,11 @@
 - Configuration comes from `UPSTREAM_URL`. Compose supplies the internal httpbin address.
 - The client allows 3 seconds for connect and pool acquisition and 10 seconds for read and write.
 - Upstream timeouts map to 504. Connection, protocol, status and response validation failures map to 502.
-- GET forwards the raw query string and uses a Pydantic model that keeps arbitrary JSON fields.
-- POST validates JSON and sends the original bytes. Local httpbin echoes JSON in `json`, and the gateway returns the actual `form` and `origin`.
-- HTML uses a word-boundary substitution and is re-encoded as UTF-8 with fresh entity headers.
-- Streaming sends upstream byte chunks directly and forwards a content encoding only when safe.
+- GET forwards the raw query string and validates upstream JSON with Pydantic while preserving number literals.
+- POST checks JSON syntax without converting number literals and forwards the original bytes.
+- The PDF names `form` and `origin`. The gateway returns their actual values, and local httpbin echoes submitted JSON under `json`.
+- HTML requires `text/html` and uses a word-boundary substitution before re-encoding as UTF-8.
+- Streaming relays raw chunks and rejects `Connection` nominations of `Content-Encoding` before sending headers.
 - The optional enhancement watches ASGI disconnects while opening and relaying a stream and shields upstream closure.
 - An upstream failure after headers aborts the response while resource cleanup still runs.
 - The gateway delegates byte-count limits to httpbin. It uses fixed timeouts and leaves retry policies to callers.
