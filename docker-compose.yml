@@ -1,0 +1,20 @@
+services:
+  gateway:
+    build: .
+    environment:
+      UPSTREAM_URL: http://httpbin:8080
+    depends_on:
+      httpbin:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/get', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+
+  httpbin:
+    image: mccutchen/go-httpbin:2.18.0
+    user: "65532:65532"
