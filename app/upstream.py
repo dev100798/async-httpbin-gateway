@@ -1,12 +1,13 @@
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import NoReturn
 
 import httpx
 from fastapi import HTTPException
 
 
 @contextmanager
-def upstream_errors():
+def upstream_errors() -> Iterator[None]:
     try:
         yield
     except httpx.TimeoutException as exc:
@@ -20,10 +21,14 @@ def require_success(response: httpx.Response) -> None:
         raise HTTPException(502, "Upstream returned a non-success status")
 
 
-def json_object(response: httpx.Response) -> dict[str, Any]:
+def reject_json_constant(value: str) -> NoReturn:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def json_object(response: httpx.Response) -> dict[str, object]:
     try:
-        data = response.json()
-    except ValueError as exc:
+        data = response.json(parse_constant=reject_json_constant)
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(502, "Upstream returned invalid JSON") from exc
     if not isinstance(data, dict):
         raise HTTPException(502, "Upstream JSON must be an object")

@@ -1,17 +1,20 @@
 import json
-from typing import Annotated, NoReturn
+import re
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import ValidationError
 
 from app.schemas import GetResponse, PostResponse
-from app.upstream import json_object, require_success, upstream_errors
+from app.streaming import UpstreamStream, close_upstream
+from app.upstream import json_object, reject_json_constant, require_success, upstream_errors
 
 router = APIRouter()
 
 
-def upstream_client(request: Request) -> httpx.AsyncClient:
+async def upstream_client(request: Request) -> httpx.AsyncClient:
     return request.app.state.upstream
 
 
@@ -31,10 +34,6 @@ async def get_json(request: Request, client: Upstream) -> GetResponse:
         return GetResponse.model_validate(data)
     except ValidationError as exc:
         raise HTTPException(502, "Upstream JSON has an unexpected structure") from exc
-
-
-def reject_json_constant(value: str) -> NoReturn:
-    raise ValueError(f"Invalid JSON constant: {value}")
 
 
 @router.post(
@@ -59,3 +58,30 @@ async def post_json(request: Request, client: Upstream) -> PostResponse:
         return PostResponse.model_validate(json_object(response))
     except ValidationError as exc:
         raise HTTPException(502, "Upstream JSON has an unexpected structure") from exc
+
+
+@router.get("/html", response_class=HTMLResponse)
+async def get_html(client: Upstream) -> HTMLResponse:
+    with upstream_errors():
+        response = await client.get("html")
+    require_success(response)
+    return HTMLResponse(re.sub(r"\bso\b", "#so#", response.text))
+
+
+@router.get(
+    "/stream/{n}",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+async def stream_bytes(n: Annotated[int, Path(ge=0)], client: Upstream) -> StreamingResponse:
+    request = client.build_request(
+        "GET", f"stream-bytes/{n}", headers={"Accept-Encoding": "identity"}
+    )
+    with upstream_errors():
+        response = await client.send(request, stream=True)
+    try:
+        require_success(response)
+        return UpstreamStream(response)
+    except BaseException:
+        await close_upstream(response)
+        raise
